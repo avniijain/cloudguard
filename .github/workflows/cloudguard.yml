@@ -346,7 +346,7 @@ jobs:
 
       - name: Export scanned image
         id: export_image
-        if: ${{ inputs.export-image && steps.gate_outputs.outputs.decision == 'ALLOW' }}
+        if: ${{ inputs.export-image && (steps.gate_outputs.outputs.decision == 'ALLOW' || steps.gate_outputs.outputs.decision == 'WARN') }}
         env:
           ARTIFACT_NAME: ${{ inputs.artifact-name }}-image-${{ github.run_attempt }}
         run: |

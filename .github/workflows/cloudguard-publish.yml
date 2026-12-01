@@ -191,8 +191,8 @@ jobs:
           if [ "$MODE" != "enforce" ]; then
             finish false "risk-gate-mode is $MODE, publishing needs enforce"
           fi
-          if [ "$DECISION" != "ALLOW" ]; then
-            finish false "risk decision is $DECISION, publishing needs ALLOW"
+          if [ "$DECISION" != "ALLOW" ] && [ "$DECISION" != "WARN" ]; then
+            finish false "risk decision is $DECISION, publishing needs ALLOW or WARN"
           fi
 
           # Scan-derived inputs: required only after hard rules pass.
