@@ -202,7 +202,7 @@ jobs:
             echo "::error::the scan did not export the image (missing:$missing). Did the caller set export-image?"
             exit 1
           fi
-          finish true "ALLOW in enforce mode on $REF"
+          finish true "ALLOW or WARN in enforce mode on $REF"
 
   publish:
     name: Publish scanned image
