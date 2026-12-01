@@ -46,7 +46,7 @@ jobs:
      
 
 
-            - name: Debug GitHub Checks
+      - name: Debug GitHub Checks
         if: ${{ env.SONAR_CONFIGURED == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
