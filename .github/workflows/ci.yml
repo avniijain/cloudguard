@@ -58,12 +58,33 @@ jobs:
             -H "Authorization: Bearer $SONAR_TOKEN" \
             "$TASK_URL"
       
-      - name: Collect SonarQube Quality Gate status
-        if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
-        run: python sonar_status.py
+      - name: Debug Sonar Quality Gate API
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        run: |
+          TASK_URL=$(grep '^ceTaskUrl=' .scannerwork/report-task.txt | cut -d= -f2-)
+
+          TASK_JSON=$(curl -fsS \
+            -H "Authorization: Bearer $SONAR_TOKEN" \
+            "$TASK_URL")
+
+          ANALYSIS_ID=$(echo "$TASK_JSON" | python -c \
+            "import json,sys; print(json.load(sys.stdin)['task']['analysisId'])")
+
+          echo "Analysis ID retrieved successfully"
+          echo "Checking Quality Gate..."
+
+          curl -sS -w "\nHTTP_STATUS:%{http_code}\n" \
+            -H "Authorization: Bearer $SONAR_TOKEN" \
+            "${SONAR_HOST_URL}/api/qualitygates/project_status?analysisId=${ANALYSIS_ID}"
+            
+            - name: Collect SonarQube Quality Gate status
+              if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
+              run: python sonar_status.py
+              env:
+                SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+                SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
 
       - name: Skip SonarQube if not configured
