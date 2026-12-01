@@ -78,13 +78,14 @@ jobs:
           curl -sS -w "\nHTTP_STATUS:%{http_code}\n" \
             -H "Authorization: Bearer $SONAR_TOKEN" \
             "${SONAR_HOST_URL}/api/qualitygates/project_status?analysisId=${ANALYSIS_ID}"
-            
-            - name: Collect SonarQube Quality Gate status
-              if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
-              run: python sonar_status.py
-              env:
-                SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-                SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+
+      - name: Collect SonarQube Quality Gate status
+        if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
+        run: python sonar_status.py
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
 
       - name: Skip SonarQube if not configured
