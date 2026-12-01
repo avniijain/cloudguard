@@ -42,6 +42,20 @@ jobs:
           args: >
             -Dsonar.qualitygate.wait=false
             ${{ vars.SONAR_ORGANIZATION != '' && format('-Dsonar.organization={0}', vars.SONAR_ORGANIZATION) || '' }}
+     
+      - name: Debug Sonar task file
+        run: |
+          echo "Current directory:"
+          pwd
+
+          echo "Checking scanner report:"
+          if [ -f .scannerwork/report-task.txt ]; then
+            echo "REPORT FILE FOUND"
+            cat .scannerwork/report-task.txt
+          else
+            echo "REPORT FILE NOT FOUND"
+            find . -name report-task.txt
+          fi
 
       - name: Collect SonarQube Quality Gate status
         if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
@@ -50,23 +64,7 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
-      - name: Debug Sonar configuration
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: https://sonarcloud.io
-        run: |
-          if [ -n "$SONAR_TOKEN" ]; then
-            echo "SONAR_TOKEN is available"
-          else
-            echo "SONAR_TOKEN is MISSING"
-          fi
 
-          if [ -n "$SONAR_HOST_URL" ]; then
-            echo "SONAR_HOST_URL is available: $SONAR_HOST_URL"
-          else
-            echo "SONAR_HOST_URL is MISSING"
-          fi
-          
       - name: Skip SonarQube if not configured
         if: ${{ env.SONAR_CONFIGURED != 'true' }}
         run: |
