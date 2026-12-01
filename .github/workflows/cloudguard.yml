@@ -1,3 +1,4 @@
+
 # CloudGuard reusable security pipeline.
 #
 # Callers must grant at least these permissions on the calling job (or workflow):
@@ -5,9 +6,7 @@
 #   security-events: write
 #
 # Checkout of gate scripts uses job.workflow_repository + job.workflow_sha so the
-# scripts match the reusable workflow revision pinned in `uses:` (see GitHub docs
-# for job.workflow_*). The optional cloudguard-ref input overrides the SHA when set.
-# job.workflow_* is not available on GitHub Enterprise Server; on GHES set cloudguard-ref.
+# scripts match the reusable workflow revision pinned in `uses:`.
 #
 # export-image is only needed when the caller also uses cloudguard-publish.yml.
 # The file name inside the artifact must stay cloudguard-image.tar.
@@ -62,47 +61,49 @@ on:
         required: false
         default: ""
       artifact-name:
-        description: Upload-artifact name for scan reports (unique per call if you invoke CloudGuard twice)
+        description: Upload-artifact name for scan reports
         type: string
         required: false
         default: "cloudguard-scan-reports"
       cloudguard-ref:
-        description: Optional override ref/SHA for checking out CloudGuard scripts; empty uses job.workflow_sha
+        description: Optional override ref/SHA for checking out CloudGuard scripts
         type: string
         required: false
         default: ""
       sonar-organization:
-        description: SonarCloud organization key; when set, passed as -Dsonar.organization
+        description: SonarCloud organization key
         type: string
         required: false
         default: ""
       export-image:
-        description: Export the scanned image as an artifact so it can be published without rebuilding
+        description: Export the scanned image as an artifact
         type: boolean
         required: false
         default: false
+
     secrets:
       SONAR_TOKEN:
-        description: SonarQube/SonarCloud token; when absent, Sonar steps are skipped cleanly
+        description: SonarQube/SonarCloud token
         required: false
       SONAR_HOST_URL:
-        description: SonarQube/SonarCloud host URL (required together with SONAR_TOKEN when Sonar is used)
+        description: SonarQube/SonarCloud host URL
         required: false
+
     outputs:
       decision:
-        description: Risk Gate decision (ALLOW, WARN, or BLOCK)
+        description: Risk Gate decision
         value: ${{ jobs.cloudguard.outputs.decision }}
       risk-score:
-        description: Aggregate risk score from 0 to 100
+        description: Aggregate risk score
         value: ${{ jobs.cloudguard.outputs.risk-score }}
       image-tag:
-        description: Built image reference (image-name:sha)
+        description: Built image reference
         value: ${{ jobs.cloudguard.outputs.image-tag }}
       risk-gate-mode:
-        description: Mode the gate ran under (enforce or report-only); deploy jobs should require enforce
+        description: Mode the gate ran under
         value: ${{ jobs.cloudguard.outputs.risk-gate-mode }}
       image-id:
-        description: Image ID of the scanned image, verified again before publishing
+        description: Image ID of the scanned image
         value: ${{ jobs.cloudguard.outputs.image-id }}
       image-artifact:
         description: Name of the artifact holding the exported image
@@ -115,6 +116,7 @@ permissions:
 jobs:
   cloudguard:
     runs-on: ubuntu-latest
+
     outputs:
       decision: ${{ steps.gate_outputs.outputs.decision }}
       risk-score: ${{ steps.gate_outputs.outputs.risk-score }}
@@ -122,9 +124,11 @@ jobs:
       risk-gate-mode: ${{ steps.mode_meta.outputs.risk-gate-mode }}
       image-id: ${{ steps.export_image.outputs.image-id }}
       image-artifact: ${{ steps.export_image.outputs.artifact }}
+
     env:
       SONAR_CONFIGURED: ${{ secrets.SONAR_TOKEN != '' }}
       RISK_GATE_MODE: ${{ inputs.risk-gate-mode }}
+
     steps:
       - name: Validate risk-gate-mode
         env:
@@ -149,7 +153,7 @@ jobs:
               echo "Downstream deploy jobs must refuse to run unless \`risk-gate-mode\` output is \`enforce\`."
               echo ""
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning::CloudGuard risk-gate-mode is report-only; BLOCK will not fail the job. Do not deploy from this run unless a later job checks the risk-gate-mode output."
+            echo "::warning::CloudGuard risk-gate-mode is report-only; BLOCK will not fail the job."
           fi
 
       - name: Checkout caller repository
@@ -206,18 +210,23 @@ jobs:
           coverage_extra=".cloudguard/**"
           exclusions="$extra"
           coverage_exclusions="$coverage_extra"
+
           if [ -f sonar-project.properties ]; then
             existing=$(grep -E '^sonar\.exclusions=' sonar-project.properties | head -n1 | cut -d= -f2- | tr -d '\r' || true)
             existing_cov=$(grep -E '^sonar\.coverage\.exclusions=' sonar-project.properties | head -n1 | cut -d= -f2- | tr -d '\r' || true)
+
             if [ -n "$existing" ]; then
               exclusions="${existing},${extra}"
             fi
+
             if [ -n "$existing_cov" ]; then
               coverage_exclusions="${existing_cov},${coverage_extra}"
             fi
           fi
+
           echo "exclusions=$exclusions" >> "$GITHUB_OUTPUT"
           echo "coverage_exclusions=$coverage_exclusions" >> "$GITHUB_OUTPUT"
+
           if [ -n "$SONAR_ORGANIZATION" ]; then
             echo "organization_arg=-Dsonar.organization=$SONAR_ORGANIZATION" >> "$GITHUB_OUTPUT"
           else
@@ -237,11 +246,41 @@ jobs:
             -Dsonar.coverage.exclusions=${{ steps.sonar_exclusions.outputs.coverage_exclusions }}
             ${{ steps.sonar_exclusions.outputs.organization_arg }}
 
+      # NEW: collect the Quality Gate result after the scanner finishes.
+      - name: Collect SonarQube Quality Gate status
+        if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
+        run: python .cloudguard/sonar_status.py
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      # TEMPORARY DEBUG: identify the actual GitHub and Sonar branch context.
+      - name: Debug Sonar branch context
+        if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
+        run: |
+          echo "GitHub event: $GITHUB_EVENT_NAME"
+          echo "GitHub ref: $GITHUB_REF"
+          echo "GitHub ref name: $GITHUB_REF_NAME"
+          echo "GitHub head ref: $GITHUB_HEAD_REF"
+          echo "GitHub base ref: $GITHUB_BASE_REF"
+          echo "Default branch: $DEFAULT_BRANCH"
+          echo "Checked out commit:"
+          git log -1 --oneline
+
+          echo "Sonar analysis metadata:"
+          if [ -f .scannerwork/report-task.txt ]; then
+            grep -E '^(projectKey|dashboardUrl|ceTaskUrl|branch|pullRequest)=' .scannerwork/report-task.txt || true
+          else
+            echo "report-task.txt not found"
+          fi
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
       - name: Skip SonarQube if not configured
         if: ${{ env.SONAR_CONFIGURED != 'true' }}
         run: |
           echo "SONAR_TOKEN is not set. Skipping SonarQube analysis."
-          echo "Add repository secrets SONAR_TOKEN and SONAR_HOST_URL (and pass them into this workflow) to enable this step."
+          echo "Add repository secrets SONAR_TOKEN and SONAR_HOST_URL to enable this step."
 
       - name: Record image tag
         id: image_meta
@@ -253,13 +292,11 @@ jobs:
           echo "image-tag=$tag" >> "$GITHUB_OUTPUT"
           echo "IMAGE_TAG=$tag" >> "$GITHUB_ENV"
 
-
       - name: Build Docker image
         env:
           DOCKERFILE_PATH: ${{ inputs.dockerfile }}
           BUILD_CONTEXT: ${{ inputs.docker-context }}
         run: docker build -f "$DOCKERFILE_PATH" -t "$IMAGE_TAG" "$BUILD_CONTEXT"
-        
 
       - name: Trivy filesystem scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -318,9 +355,11 @@ jobs:
             --sonar-configured "${SONAR_CONFIGURED}" \
             --mode "${RISK_GATE_MODE}" \
             --enforce-floor
+
           if [ -n "$POLICY_FILE" ]; then
             set -- "$@" --policy "$POLICY_FILE"
           fi
+
           python .cloudguard/risk_gate.py "$@"
 
       - name: Export gate outputs
@@ -334,6 +373,7 @@ jobs:
             decision="UNKNOWN"
             score=""
           fi
+
           echo "decision=$decision" >> "$GITHUB_OUTPUT"
           echo "risk-score=$score" >> "$GITHUB_OUTPUT"
 
