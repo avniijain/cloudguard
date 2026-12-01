@@ -237,13 +237,6 @@ jobs:
             -Dsonar.coverage.exclusions=${{ steps.sonar_exclusions.outputs.coverage_exclusions }}
             ${{ steps.sonar_exclusions.outputs.organization_arg }}
 
-      - name: Collect SonarQube Quality Gate status
-        if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
-        run: python .cloudguard/sonar_status.py
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-
       - name: Skip SonarQube if not configured
         if: ${{ env.SONAR_CONFIGURED != 'true' }}
         run: |
