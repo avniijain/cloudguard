@@ -45,6 +45,22 @@ jobs:
      
 
 
+      - name: Debug Sonar branch context
+        if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
+        run: |
+          echo "GitHub event: $GITHUB_EVENT_NAME"
+          echo "GitHub ref: $GITHUB_REF"
+          echo "GitHub ref name: $GITHUB_REF_NAME"
+          echo "GitHub head ref: $GITHUB_HEAD_REF"
+          echo "GitHub base ref: $GITHUB_BASE_REF"
+          echo "Default branch: $DEFAULT_BRANCH"
+
+          echo "Sonar analysis metadata:"
+          grep -E '^(projectKey|dashboardUrl|ceTaskUrl|branch|pullRequest)=' .scannerwork/report-task.txt || true
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+
       - name: Debug Sonar API
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
