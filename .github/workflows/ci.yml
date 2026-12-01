@@ -43,20 +43,19 @@ jobs:
             -Dsonar.qualitygate.wait=false
             ${{ vars.SONAR_ORGANIZATION != '' && format('-Dsonar.organization={0}', vars.SONAR_ORGANIZATION) || '' }}
      
-      - name: Debug Sonar task file
+     - name: Debug Sonar API
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
         run: |
-          echo "Current directory:"
-          pwd
+          echo "Checking Compute Engine task..."
 
-          echo "Checking scanner report:"
-          if [ -f .scannerwork/report-task.txt ]; then
-            echo "REPORT FILE FOUND"
-            cat .scannerwork/report-task.txt
-          else
-            echo "REPORT FILE NOT FOUND"
-            find . -name report-task.txt
-          fi
+          TASK_URL=$(grep '^ceTaskUrl=' .scannerwork/report-task.txt | cut -d= -f2-)
 
+          curl -sS -w "\nHTTP_STATUS:%{http_code}\n" \
+            -H "Authorization: Bearer $SONAR_TOKEN" \
+            "$TASK_URL"
+            
       - name: Collect SonarQube Quality Gate status
         if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
         run: python sonar_status.py
