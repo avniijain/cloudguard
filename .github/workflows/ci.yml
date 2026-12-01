@@ -43,7 +43,9 @@ jobs:
             -Dsonar.qualitygate.wait=false
             ${{ vars.SONAR_ORGANIZATION != '' && format('-Dsonar.organization={0}', vars.SONAR_ORGANIZATION) || '' }}
      
-     - name: Debug Sonar API
+
+
+      - name: Debug Sonar API
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
@@ -55,7 +57,7 @@ jobs:
           curl -sS -w "\nHTTP_STATUS:%{http_code}\n" \
             -H "Authorization: Bearer $SONAR_TOKEN" \
             "$TASK_URL"
-            
+      
       - name: Collect SonarQube Quality Gate status
         if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
         run: python sonar_status.py
