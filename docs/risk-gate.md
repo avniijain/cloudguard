@@ -26,18 +26,29 @@ critical 65, high 40, medium 25, low 8, unknown 25; a detected secret scores
 match adds 25 points; EPSS at or above 0.7 adds 15, and EPSS at or above 0.3
 adds 8. EPSS below 0.3 adds no points. An unknown feed result adds no
 enrichment points, is never represented as an EPSS score of zero, and marks
-the report degraded.
+the report degraded. A structurally valid EPSS response that scores at least
+one requested CVE but omits others is different: those CVEs are marked
+`epss_not_scored`, keep their severity points with no EPSS adjustment, and
+emit non-blocking `EPSS_NOT_SCORED` (`enrichment.epss` is `partial`). Missing
+EPSS never lowers the score.
 
 The default verdict thresholds are WARN at 25 and BLOCK at 70. Independent
 hard-block rules default to enabled for critical vulnerabilities, detected
 secrets, and CISA KEV matches. A missing, malformed, or incomplete required
 Trivy report blocks when enforcement is active. Sonar security-related Quality
 Gate failures block by default; non-security Quality Gate failures warn.
-Configured-but-unavailable Sonar status blocks. A failure to retrieve KEV or
-EPSS is degraded and blocks by default when CVEs need enrichment; set
-`block_on_enrichment_failure` to `false` in a policy to make that a warning.
-These defaults are adjustable in a policy file. Critical vulnerability handling is deliberately explicit:
-`block_on_critical` defaults to `true` independently of its numeric score.
+Configured-but-unavailable Sonar status blocks. A failure to retrieve KEV, or
+an EPSS outage, invalid/malformed payload, unrequested CVE in the response, or
+a valid EPSS response that scores none of the requested CVEs (including an
+empty batch while another batch scored), is degraded and blocks by default
+when CVEs need enrichment. That is a floor-protected rule
+(`block_on_enrichment_failure` must stay `true` for reusable-workflow callers):
+the floor still fail-closes on real enrichment failure, but not-yet-scored CVEs
+warn rather than counting as an outage. Set `block_on_enrichment_failure` to
+`false` in a policy to make true enrichment failures a warning (rejected under
+`--enforce-floor`). These defaults are adjustable in a policy file. Critical
+vulnerability handling is deliberately explicit: `block_on_critical` defaults
+to `true` independently of its numeric score.
 
 For example, a local policy can change that explicit hard-block rule and the
 score threshold:
@@ -60,9 +71,12 @@ decision report or console/Actions summary.
 
 `ALLOW` means complete inputs had no warning/block rule and the score is below
 the warning threshold. `WARN` indicates a warning score, non-security Sonar
-failure, or degraded data. `BLOCK` indicates a hard-block rule or the block
-score. Degraded means at least one required report, configured Sonar status, or
-requested enrichment source was unavailable or invalid; it does not mean safe.
+failure, degraded data, or partial EPSS (`EPSS_NOT_SCORED`). `BLOCK` indicates
+a hard-block rule or the block score. Degraded means at least one required
+report, configured Sonar status, or requested enrichment source was unavailable
+or invalid; it does not mean safe. Partial EPSS (some requested CVEs not yet
+scored) is reported on `enrichment.epss` as `partial` and is not
+`degraded_data`, so it is not treated as an enrichment outage.
 
 ## Run locally
 
@@ -115,5 +129,6 @@ is possible as the corresponding analysis and Quality Gate APIs become
 available. See the [SonarQube Cloud Web API documentation](https://docs.sonarsource.com/sonarqube-cloud/appendices/web-api/),
 [CISA KEV catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog),
 and [FIRST EPSS API guide](https://www.first.org/epss/data). EPSS and KEV are
-optional public enrichments: transient feed errors degrade the decision, while
-underlying severity and hard-block policies still apply.
+optional public enrichments: transient feed errors degrade the decision and
+fail closed when CVEs need enrichment, while underlying severity and
+hard-block policies still apply. CVEs FIRST has not scored yet warn instead.

@@ -134,6 +134,7 @@ class FeedEnricher:
         self.fetch_json = fetch_json or _fetch_json
         self.kev_ids: set[str] | None = None
         self.epss_scores: dict[str, float] = {}
+        self.epss_unscored: set[str] = set()
         self.errors: list[str] = []
         self._kev_loaded = False
         self._epss_requested: set[str] = set()
@@ -195,8 +196,10 @@ class FeedEnricher:
                 raise FeedError("FIRST EPSS score is outside the valid range")
             received.add(cve)
             self.epss_scores[cve] = score
-        if received != requested:
+        omitted = requested - received
+        if omitted and not received:
             raise FeedError("FIRST EPSS response omitted requested CVEs")
+        self.epss_unscored.update(omitted)
 
     def enrich(self, cves: list[str]) -> tuple[set[str] | None, dict[str, float | None]]:
         if not cves:
@@ -557,6 +560,7 @@ def decide(
             if kev_match:
                 score += active_policy["kev_points"]
                 factors.append(f"CISA KEV match: +{active_policy['kev_points']} points")
+            finding["epss_not_scored"] = cve in active_enricher.epss_unscored
             if epss is not None:
                 if epss >= active_policy["epss"]["high_threshold"]:
                     score += active_policy["epss"]["high_points"]
@@ -572,7 +576,9 @@ def decide(
                     )
                 else:
                     factors.append(f"EPSS {epss:.3f} below medium threshold: +0 points")
-            if kev_match is None or epss is None:
+            elif finding["epss_not_scored"]:
+                factors.append(f"EPSS not yet scored for {cve}: no EPSS adjustment")
+            if kev_match is None or (epss is None and not finding["epss_not_scored"]):
                 factors.append("Enrichment unavailable; unknown is not treated as a negative match")
             if kev_match and active_policy["block_on_kev"]:
                 rule_reasons.append(f"KEV_MATCH:{cve}")
@@ -607,6 +613,10 @@ def decide(
         rule_reasons.append("REQUIRED_TRIVY_REPORT_UNAVAILABLE")
     if active_policy["block_on_enrichment_failure"] and cves and active_enricher.errors:
         rule_reasons.append("REQUIRED_ENRICHMENT_UNAVAILABLE")
+    if active_enricher.epss_unscored:
+        warning_reasons.append(
+            "EPSS_NOT_SCORED:" + ",".join(sorted(active_enricher.epss_unscored))
+        )
     if active_policy["block_on_sonar_unavailable"] and "SONAR_STATUS_UNAVAILABLE" in sonar_status_rules:
         rule_reasons.append("CONFIGURED_SONAR_STATUS_UNAVAILABLE")
 
@@ -646,8 +656,14 @@ def decide(
         "sonar": sonar,
         "enrichment": {
             "kev": "available" if kev_ids is not None else ("unavailable" if cves else "not_required"),
-            "epss": "available" if cves and not any("FIRST EPSS" in error for error in active_enricher.errors) else (
-                "unavailable" if cves else "not_required"
+            "epss": (
+                "not_required"
+                if not cves
+                else "unavailable"
+                if any("FIRST EPSS" in error for error in active_enricher.errors)
+                else "partial"
+                if active_enricher.epss_unscored
+                else "available"
             ),
         },
         "findings": rendered_findings,
@@ -674,6 +690,16 @@ def _write_summary(report: dict[str, Any]) -> None:
     ]
     major_reasons = list(dict.fromkeys(reason.split(":", 1)[0] for reason in reasons))
     lines.extend(f"- `{reason}`" for reason in major_reasons)
+    epss_not_scored = [reason for reason in reasons if reason.startswith("EPSS_NOT_SCORED:")]
+    if report.get("enrichment", {}).get("epss") == "partial" or epss_not_scored:
+        lines.extend(
+            [
+                "",
+                "EPSS enrichment is partial (degraded-but-not-blocking); "
+                "some requested CVEs are not yet scored:",
+            ]
+        )
+        lines.extend(f"- `{reason}`" for reason in epss_not_scored)
     try:
         write_text(
             summary_path,
@@ -750,10 +776,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Risk Gate: unable to produce decision report ({exc}).", file=sys.stderr)
         return 2
     _write_summary(report)
+    epss_state = report.get("enrichment", {}).get("epss")
+    extra = ""
+    if epss_state == "partial":
+        scored_reason = next(
+            (reason for reason in report["reasons"] if reason.startswith("EPSS_NOT_SCORED:")),
+            "EPSS_NOT_SCORED",
+        )
+        extra = f" epss=partial ({scored_reason}, degraded-but-not-blocking)."
     print(
         f"Risk Gate: {report['decision']} (score {report['risk_score']}/100, "
         f"{report['counts']['total']} deduplicated findings, "
         f"degraded_data={str(report['degraded_data']['degraded']).lower()})."
+        f"{extra}"
     )
     return 1 if args.mode == "enforce" and report["decision"] == "BLOCK" else 0
 

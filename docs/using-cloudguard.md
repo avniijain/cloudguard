@@ -349,7 +349,7 @@ You may **tighten** controls; the reusable workflow rejects policies that
 | `block_on_kev` | Hard-block CISA KEV matches | **Must stay `true`** |
 | `block_on_secrets` | Hard-block detected secrets | **Must stay `true`** |
 | `block_on_missing_reports` | Hard-block missing/malformed Trivy reports | **Must stay `true`** |
-| `block_on_enrichment_failure` | Hard-block when KEV/EPSS enrichment fails for CVEs | **Must stay `true`** |
+| `block_on_enrichment_failure` | Hard-block when KEV/EPSS enrichment fails for CVEs (outages, invalid data, or an EPSS response/batch that scores none of the requested CVEs). Unscored CVEs in an otherwise valid partial EPSS response warn with `EPSS_NOT_SCORED`; they do not satisfy this flag. This is a floor-protected rule whose *failure* meaning still fail-closes; not-yet-scored CVEs were split out so they no longer count as an outage. | **Must stay `true`** |
 | `block_on_sonar_security_failure` | Hard-block Sonar security Quality Gate failures | — (not floor-restricted) |
 | `block_on_sonar_unavailable` | Hard-block when Sonar is configured but status is unavailable | **Must stay `true`** |
 

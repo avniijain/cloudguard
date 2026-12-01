@@ -1,5 +1,7 @@
 import json
+from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -259,6 +261,302 @@ def test_epss_requests_are_batched_to_one_hundred_cves():
     assert len(scores) == len(cves)
     assert len(urls) == 3
     assert [len(parse_qs(urlsplit(url).query)["cve"][0].split(",")) for url in urls] == [100, 100, 1]
+
+
+def _empty_kev():
+    return {"vulnerabilities": []}
+
+
+def _epss_ok(records):
+    return {"status": "OK", "data": records}
+
+
+def _feed_fetch(epss_payload):
+    def fetch(url):
+        if url == KEV_URL:
+            return _empty_kev()
+        return epss_payload
+
+    return fetch
+
+
+def test_all_requested_epss_scores_leave_behavior_unchanged(tmp_path):
+    fs, image = report_pair(
+        tmp_path,
+        [
+            {
+                "Target": "requirements.txt",
+                "Vulnerabilities": [
+                    vuln("CVE-2025-11111", "LOW"),
+                    vuln("CVE-2025-22222", "LOW", package="other"),
+                ],
+            }
+        ],
+    )
+    fetch = _feed_fetch(
+        _epss_ok(
+            [
+                {"cve": "CVE-2025-11111", "epss": "0.01"},
+                {"cve": "CVE-2025-22222", "epss": "0.01"},
+            ]
+        )
+    )
+    result = run_decision(fs, image, enricher=FeedEnricher(fetch_json=fetch))
+    assert result["decision"] == "ALLOW"
+    assert result["risk_score"] == 16
+    assert result["enrichment"]["epss"] == "available"
+    assert result["degraded_data"]["degraded"] is False
+    assert not any(reason.startswith("EPSS_NOT_SCORED") for reason in result["reasons"])
+    assert not any(finding.get("epss_not_scored") for finding in result["findings"])
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" not in result["reasons"]
+
+
+def test_partial_epss_omission_warns_without_lowering_score(tmp_path):
+    fs, image = report_pair(
+        tmp_path,
+        [
+            {
+                "Target": "requirements.txt",
+                "Vulnerabilities": [
+                    vuln("CVE-2025-11111", "LOW"),
+                    vuln("CVE-2025-22222", "LOW", package="other"),
+                ],
+            }
+        ],
+    )
+    fetch = _feed_fetch(_epss_ok([{"cve": "CVE-2025-11111", "epss": "0.01"}]))
+    result = run_decision(fs, image, enricher=FeedEnricher(fetch_json=fetch))
+    by_cve = {finding["cve"]: finding for finding in result["findings"]}
+    assert result["decision"] == "WARN"
+    assert result["risk_score"] == 16
+    assert result["degraded_data"]["degraded"] is False
+    assert result["enrichment"]["epss"] == "partial"
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" not in result["reasons"]
+    assert "EPSS_NOT_SCORED:CVE-2025-22222" in result["reasons"]
+    assert by_cve["CVE-2025-11111"]["epss"] == 0.01
+    assert by_cve["CVE-2025-11111"]["epss_not_scored"] is False
+    assert by_cve["CVE-2025-22222"]["epss"] is None
+    assert by_cve["CVE-2025-22222"]["epss_not_scored"] is True
+    assert by_cve["CVE-2025-22222"]["risk_score"] == 8
+    assert any("not yet scored" in factor for factor in by_cve["CVE-2025-22222"]["risk_factors"])
+    assert not any(
+        "Enrichment unavailable" in factor for factor in by_cve["CVE-2025-22222"]["risk_factors"]
+    )
+
+
+def test_score_at_or_above_block_threshold_with_unscored_epss_still_blocks(tmp_path):
+    fs, image = report_pair(
+        tmp_path,
+        [
+            {
+                "Target": "requirements.txt",
+                "Vulnerabilities": [
+                    vuln("CVE-2025-11111", "HIGH"),
+                    vuln("CVE-2025-22222", "HIGH", package="other"),
+                ],
+            }
+        ],
+    )
+    fetch = _feed_fetch(_epss_ok([{"cve": "CVE-2025-11111", "epss": "0.01"}]))
+    result = run_decision(fs, image, enricher=FeedEnricher(fetch_json=fetch))
+    assert result["decision"] == "BLOCK"
+    assert result["risk_score"] == 80
+    assert result["enrichment"]["epss"] == "partial"
+    assert "EPSS_NOT_SCORED:CVE-2025-22222" in result["reasons"]
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" not in result["reasons"]
+    assert any(
+        reason.startswith("RISK_SCORE_AT_OR_ABOVE_BLOCK_THRESHOLD") for reason in result["reasons"]
+    )
+
+
+def test_zero_requested_epss_scores_fail_closed(tmp_path):
+    fs, image = report_pair(
+        tmp_path,
+        [{"Target": "requirements.txt", "Vulnerabilities": [vuln()]}],
+    )
+    result = run_decision(fs, image, enricher=FeedEnricher(fetch_json=_feed_fetch(_epss_ok([]))))
+    assert result["decision"] == "BLOCK"
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" in result["reasons"]
+    assert result["enrichment"]["epss"] == "unavailable"
+    assert result["degraded_data"]["degraded"] is True
+    assert not any(reason.startswith("EPSS_NOT_SCORED") for reason in result["reasons"])
+    assert result["findings"][0]["epss"] is None
+    assert result["findings"][0]["risk_score"] == 40
+
+
+def test_unrequested_epss_cve_in_response_fails_closed(tmp_path):
+    fs, image = report_pair(
+        tmp_path,
+        [{"Target": "requirements.txt", "Vulnerabilities": [vuln()]}],
+    )
+    fetch = _feed_fetch(
+        _epss_ok(
+            [
+                {"cve": "CVE-2025-12345", "epss": "0.01"},
+                {"cve": "CVE-2025-99999", "epss": "0.01"},
+            ]
+        )
+    )
+    result = run_decision(fs, image, enricher=FeedEnricher(fetch_json=fetch))
+    assert result["decision"] == "BLOCK"
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" in result["reasons"]
+    assert result["enrichment"]["epss"] == "unavailable"
+
+
+class _JsonResponse:
+    def __init__(self, payload, status=200):
+        self.status = status
+        self._payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self):
+        if isinstance(self._payload, bytes):
+            return self._payload
+        return json.dumps(self._payload).encode("utf-8")
+
+
+def test_epss_timeout_fails_closed(tmp_path, monkeypatch):
+    def fake_urlopen(url, timeout=None):
+        if url == KEV_URL:
+            return _JsonResponse(_empty_kev())
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(risk_gate, "urlopen", fake_urlopen)
+    fs, image = report_pair(
+        tmp_path,
+        [{"Target": "requirements.txt", "Vulnerabilities": [vuln()]}],
+    )
+    result = run_decision(fs, image, enricher=FeedEnricher())
+    assert result["decision"] == "BLOCK"
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" in result["reasons"]
+    assert result["enrichment"]["epss"] == "unavailable"
+
+
+def test_epss_http_500_fails_closed(tmp_path, monkeypatch):
+    def fake_urlopen(url, timeout=None):
+        if url == KEV_URL:
+            return _JsonResponse(_empty_kev())
+        raise HTTPError(url, 500, "Internal Server Error", hdrs=None, fp=BytesIO())
+
+    monkeypatch.setattr(risk_gate, "urlopen", fake_urlopen)
+    fs, image = report_pair(
+        tmp_path,
+        [{"Target": "requirements.txt", "Vulnerabilities": [vuln()]}],
+    )
+    result = run_decision(fs, image, enricher=FeedEnricher())
+    assert result["decision"] == "BLOCK"
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" in result["reasons"]
+    assert result["enrichment"]["epss"] == "unavailable"
+
+
+def test_epss_http_429_fails_closed(tmp_path, monkeypatch):
+    def fake_urlopen(url, timeout=None):
+        if url == KEV_URL:
+            return _JsonResponse(_empty_kev())
+        raise HTTPError(url, 429, "Too Many Requests", hdrs=None, fp=BytesIO())
+
+    monkeypatch.setattr(risk_gate, "urlopen", fake_urlopen)
+    fs, image = report_pair(
+        tmp_path,
+        [{"Target": "requirements.txt", "Vulnerabilities": [vuln()]}],
+    )
+    result = run_decision(fs, image, enricher=FeedEnricher())
+    assert result["decision"] == "BLOCK"
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" in result["reasons"]
+    assert result["enrichment"]["epss"] == "unavailable"
+
+
+def test_epss_malformed_json_fails_closed(tmp_path, monkeypatch):
+    def fake_urlopen(url, timeout=None):
+        if url == KEV_URL:
+            return _JsonResponse(_empty_kev())
+        return _JsonResponse(b"{not-json")
+
+    monkeypatch.setattr(risk_gate, "urlopen", fake_urlopen)
+    fs, image = report_pair(
+        tmp_path,
+        [{"Target": "requirements.txt", "Vulnerabilities": [vuln()]}],
+    )
+    result = run_decision(fs, image, enricher=FeedEnricher())
+    assert result["decision"] == "BLOCK"
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" in result["reasons"]
+    assert result["enrichment"]["epss"] == "unavailable"
+
+
+def test_empty_epss_batch_fails_closed_even_when_another_batch_scored(tmp_path):
+    cves = [f"CVE-2025-{number:04d}" for number in range(1000, 1101)]
+    vulns = [vuln(identifier=cve, package=f"pkg-{cve}") for cve in cves]
+    fs, image = report_pair(tmp_path, [{"Target": "requirements.txt", "Vulnerabilities": vulns}])
+
+    def fetch(url):
+        if url == KEV_URL:
+            return _empty_kev()
+        batch = parse_qs(urlsplit(url).query)["cve"][0].split(",")
+        if len(batch) == 1:
+            return _epss_ok([])
+        return _epss_ok([{"cve": cve, "epss": "0.1"} for cve in batch])
+
+    result = run_decision(fs, image, enricher=FeedEnricher(fetch_json=fetch))
+    assert result["decision"] == "BLOCK"
+    assert "REQUIRED_ENRICHMENT_UNAVAILABLE" in result["reasons"]
+    assert result["enrichment"]["epss"] == "unavailable"
+    assert result["degraded_data"]["degraded"] is True
+
+
+def test_partial_epss_is_reported_in_summary_and_log(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    fs, image = report_pair(
+        tmp_path,
+        [
+            {
+                "Target": "requirements.txt",
+                "Vulnerabilities": [
+                    vuln("CVE-2025-11111", "LOW"),
+                    vuln("CVE-2025-22222", "LOW", package="other"),
+                ],
+            }
+        ],
+    )
+    kev = tmp_path / "kev.json"
+    epss = tmp_path / "epss.json"
+    kev.write_text(json.dumps(_empty_kev()), encoding="utf-8")
+    epss.write_text(
+        json.dumps(_epss_ok([{"cve": "CVE-2025-11111", "epss": "0.01"}])),
+        encoding="utf-8",
+    )
+    summary = tmp_path / "summary.md"
+    output = tmp_path / "risk-decision.json"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    exit_code = main(
+        [
+            "--fs-report",
+            str(fs),
+            "--image-report",
+            str(image),
+            "--output",
+            str(output),
+            "--kev-file",
+            str(kev),
+            "--epss-file",
+            str(epss),
+            "--mode",
+            "enforce",
+        ]
+    )
+    report = json.loads(output.read_text(encoding="utf-8"))
+    text = summary.read_text(encoding="utf-8")
+    log = capsys.readouterr().out
+    assert exit_code == 0
+    assert report["decision"] == "WARN"
+    assert "CVE-2025-22222" in text
+    assert "degraded-but-not-blocking" in text
+    assert "EPSS_NOT_SCORED:CVE-2025-22222" in log
+    assert "degraded-but-not-blocking" in log
 
 
 def test_policy_can_disable_critical_hard_block(tmp_path):
