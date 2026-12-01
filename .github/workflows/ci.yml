@@ -7,6 +7,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  checks: read
   security-events: write
 
 jobs:
@@ -45,6 +46,32 @@ jobs:
      
 
 
+      - name: Debug GitHub SonarCloud Check
+        if: ${{ env.SONAR_CONFIGURED == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Commit: $GITHUB_SHA"
+
+          curl -sS \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+            | python -c '
+          import json, sys
+
+          data = json.load(sys.stdin)
+
+          for check in data.get("check_runs", []):
+              if "SonarCloud" in check.get("name", ""):
+                  print("Name:", check.get("name"))
+                  print("Status:", check.get("status"))
+                  print("Conclusion:", check.get("conclusion"))
+                  print("Commit:", check.get("head_sha"))
+                  print("App:", check.get("app", {}).get("name"))
+          '
+      
       - name: Debug Sonar branch context
         if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
         run: |
