@@ -253,6 +253,16 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      
+            - name: Debug Sonar status
+        if: ${{ always() && env.SONAR_CONFIGURED == 'true' }}
+        run: |
+          echo "Checking generated Sonar status file..."
+          if [ -f sonar-status.json ]; then
+            python -m json.tool sonar-status.json
+          else
+            echo "sonar-status.json was not generated"
+          fi
 
       # TEMPORARY DEBUG: identify the actual GitHub and Sonar branch context.
       - name: Debug Sonar branch context
