@@ -109,8 +109,10 @@ uses `SONAR_TOKEN` and `SONAR_HOST_URL`.
 The default CI mode is report-only. Set the GitHub Actions variable
 `RISK_GATE_MODE` to `enforce` to make BLOCK fail the CI step. No CISA or FIRST
 API key is required; no Sonar credential is required when Sonar is intentionally
-unconfigured. Sonar analysis/status retrieval uses the existing
-`SONAR_TOKEN`, `SONAR_HOST_URL`, and optional `SONAR_ORGANIZATION` settings.
+unconfigured (CloudGuard’s own CI passes `--sonar-configured false`). Consumer
+repositories that call the reusable workflow enable Sonar by passing
+`SONAR_TOKEN` and `SONAR_HOST_URL` (and optional `sonar-organization`); analysis
+and status collection then run and the gate enforces configured Sonar results.
 
 ## Tests and limitations
 

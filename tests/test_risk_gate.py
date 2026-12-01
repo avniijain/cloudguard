@@ -679,9 +679,28 @@ def test_sonar_status_pass_fail_and_unconfigured_states(tmp_path):
     security_file.write_text(json.dumps({"configured": True, "status": "ERROR", "classification": "security_failure"}), encoding="utf-8")
     security = run_decision(fs, image, enricher=FixtureEnricher(), sonar_status=security_file, sonar_configured=True)
     assert security["decision"] == "BLOCK"
-    unconfigured = run_decision(fs, image, enricher=FixtureEnricher())
+    assert "SONAR_SECURITY_QUALITY_GATE_FAILURE" in security["reasons"]
+    unconfigured = run_decision(fs, image, enricher=FixtureEnricher(), sonar_configured=False)
     assert unconfigured["sonar"]["status"] == "NOT_CONFIGURED"
+    assert unconfigured["sonar"]["configured"] is False
     assert unconfigured["degraded_data"]["degraded"] is False
+    assert "SONAR_STATUS_UNAVAILABLE" not in unconfigured["reasons"]
+    assert "CONFIGURED_SONAR_STATUS_UNAVAILABLE" not in unconfigured["reasons"]
+    assert not any(reason.startswith("SONAR_") for reason in unconfigured["reasons"])
+
+
+def test_sonar_unconfigured_still_evaluates_trivy_findings(tmp_path):
+    fs, image = report_pair(
+        tmp_path,
+        [{"Target": "requirements.txt", "Vulnerabilities": [vuln(severity="CRITICAL")]}],
+    )
+    result = run_decision(fs, image, enricher=FixtureEnricher(), sonar_configured=False)
+    assert result["sonar"]["status"] == "NOT_CONFIGURED"
+    assert result["decision"] == "BLOCK"
+    assert any(reason.startswith("CRITICAL_VULNERABILITY:") for reason in result["reasons"])
+    assert "CONFIGURED_SONAR_STATUS_UNAVAILABLE" not in result["reasons"]
+    assert result["counts"]["total"] >= 1
+    assert len(result["findings"]) >= 1
 
 
 def test_sonar_unavailable_when_configured_is_degraded_and_blocks(tmp_path):
@@ -689,6 +708,7 @@ def test_sonar_unavailable_when_configured_is_degraded_and_blocks(tmp_path):
     result = run_decision(fs, image, enricher=FixtureEnricher(), sonar_configured=True, sonar_status=tmp_path / "absent.json")
     assert result["decision"] == "BLOCK"
     assert result["degraded_data"]["degraded"] is True
+    assert "CONFIGURED_SONAR_STATUS_UNAVAILABLE" in result["reasons"]
 
 
 @pytest.mark.parametrize(

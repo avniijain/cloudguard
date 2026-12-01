@@ -2,7 +2,7 @@
 
 This repository contains a minimal Python Flask application used to validate the **CloudGuard** DevSecOps CI/CD pipeline.
 
-**Current phase:** build, test, SonarQube code quality, Docker image build, Trivy scans, and the CloudGuard Risk Gate. The gate starts in report-only mode unless the `RISK_GATE_MODE` Actions variable is set to `enforce`.
+**Current phase:** build, test, Docker image build, Trivy scans, and the CloudGuard Risk Gate. The gate starts in report-only mode unless the `RISK_GATE_MODE` Actions variable is set to `enforce`. SonarCloud is an **optional** integration for repositories that call the reusable CloudGuard workflow; this repository’s own CI does not run Sonar.
 
 ## Endpoints
 
@@ -56,50 +56,35 @@ docker run --rm -p 5000:5000 cloudguard-app
 
 On every push and pull request, GitHub Actions (`.github/workflows/ci.yml`) runs:
 
-1. Python 3.11 setup and dependency install
-2. `pytest` with coverage (`coverage.xml` for SonarQube)
-3. SonarQube / SonarCloud analysis (skipped until secrets are set)
-4. Docker image build
-5. Trivy filesystem scan (`vuln`, `secret`, `misconfig`)
-6. Trivy container image scan
-7. Evaluate Trivy results and the SonarQube Quality Gate, writing `risk-decision.json`
-8. Upload scan reports and the risk decision as workflow artifacts
-9. Upload SARIF to the GitHub Security tab when GitHub Advanced Security is available
+1. Python 3.13 setup and dependency install
+2. `pytest` with coverage
+3. Docker image build
+4. Trivy filesystem scan (`vuln`, `secret`, `misconfig`)
+5. Trivy container image scan
+6. CloudGuard Risk Gate (Trivy findings; Sonar intentionally unconfigured via `--sonar-configured false`)
+7. Upload scan reports and the risk decision as workflow artifacts
+8. Upload SARIF to the GitHub Security tab when GitHub Advanced Security is available
 
 Trivy `exit-code` is `0` on purpose: findings are evaluated by the CloudGuard Risk Gate rather than directly failing their scan steps. The gate initially reports its decision without failing CI. To enforce BLOCK decisions, set the repository or organization Actions variable `RISK_GATE_MODE` to `enforce`. See [docs/risk-gate.md](docs/risk-gate.md) for the policy, local usage, and limitations.
 
-To call CloudGuard from another repository, including optional publish and deploy to Azure Container Apps, see [docs/using-cloudguard.md](docs/using-cloudguard.md).
+To call CloudGuard from another repository, including optional SonarCloud, publish, and deploy to Azure Container Apps, see [docs/using-cloudguard.md](docs/using-cloudguard.md).
 
 ## Manual setup required
 
-GitHub Actions cannot create a SonarQube/SonarCloud project or tokens for you. Complete these once per repository.
+### 1. SonarQube / SonarCloud (optional for consumer repositories)
 
-### 1. SonarQube or SonarCloud (required for the quality step)
+CloudGuard’s **own** CI does not run SonarCloud. Sonar remains an optional integration in the reusable workflow (`.github/workflows/cloudguard.yml`) for other repositories.
 
-Pick **one**:
+To enable Sonar when calling CloudGuard from another repository:
 
-**Option A — SonarCloud (typical with GitHub)**
+1. Create a SonarCloud (or SonarQube) project for that repository and generate a token.
+2. In the consumer repository: **Settings → Secrets and variables → Actions**:
+   - Secret `SONAR_TOKEN`
+   - Secret `SONAR_HOST_URL` (for SonarCloud: `https://sonarcloud.io`)
+3. Pass those secrets into the reusable workflow and, for SonarCloud, set input `sonar-organization`.
+4. Add a `sonar-project.properties` (or equivalent) in the consumer repository.
 
-1. Create an account at [sonarcloud.io](https://sonarcloud.io) and import this GitHub repository (or create a project manually).
-2. Copy the **organization key** (for example `my-org`).
-3. Generate a token: **My Account → Security → Generate Token**.
-4. In GitHub: **Settings → Secrets and variables → Actions**:
-   - Secret `SONAR_TOKEN` = the token
-   - Secret `SONAR_HOST_URL` = `https://sonarcloud.io`
-   - Variable `SONAR_ORGANIZATION` = your SonarCloud organization key
-5. Either set `SONAR_ORGANIZATION` as above, or uncomment `sonar.organization` in `sonar-project.properties`.
-
-**Option B — self-hosted SonarQube**
-
-1. Run a SonarQube server that GitHub-hosted runners can reach (public URL or self-hosted runner on the same network).
-2. Create a project with key `cloudguard` (must match `sonar.projectKey` in `sonar-project.properties`).
-3. Generate a project or user token.
-4. In GitHub:
-   - Secret `SONAR_TOKEN` = the token
-   - Secret `SONAR_HOST_URL` = your server URL, for example `https://sonarqube.example.com`
-5. Do **not** set `SONAR_ORGANIZATION` unless your server requires it.
-
-Until `SONAR_TOKEN` exists, CI still runs tests and Trivy, and skips SonarQube with a log message.
+If `SONAR_TOKEN` is not passed, the reusable workflow skips Sonar cleanly and the Risk Gate treats Sonar as `NOT_CONFIGURED` (no Sonar risk points or blocking reasons). Full setup steps: [docs/using-cloudguard.md](docs/using-cloudguard.md#adding-sonar-secrets-in-the-consumer-repo).
 
 ### 2. GitHub Security / SARIF (optional)
 
@@ -129,13 +114,15 @@ trivy image cloudguard-app:local
 ├── tests/
 │   └── test_risk_gate.py      # Risk Gate and Sonar status tests
 ├── .github/workflows/
-│   └── ci.yml                 # Build, test, SonarQube, Trivy
+│   ├── ci.yml                 # This repo: build, test, Trivy, Risk Gate
+│   └── cloudguard.yml         # Reusable pipeline (optional Sonar for callers)
 ├── docs/
-│   └── risk-gate.md           # Risk policy and operation
+│   ├── risk-gate.md           # Risk policy and operation
+│   └── using-cloudguard.md    # How consumers enable optional Sonar
 ├── risk_gate.py               # Trivy aggregation, enrichment, and decision
 ├── sonar_status.py            # Analysis-specific Sonar Quality Gate lookup
 ├── Dockerfile
-├── sonar-project.properties
+├── sonar-project.properties   # Reference config for Sonar-enabled callers
 ├── pytest.ini
 ├── requirements.txt
 └── README.md

@@ -128,8 +128,10 @@ to run.
 | `SONAR_HOST_URL` | no       | Sonar server base URL |
 
 If `SONAR_TOKEN` is absent (not passed or empty), Sonar analysis and status
-collection are skipped with the same messaging as CloudGuard’s own CI. Pass both
-secrets from the caller when you want Sonar enabled:
+collection are skipped cleanly and the Risk Gate runs with Sonar unconfigured
+(`NOT_CONFIGURED`: no Sonar risk points or blocking reasons). CloudGuard’s own
+CI deliberately leaves Sonar disabled; consumer repositories opt in by passing
+secrets. Pass both secrets from the caller when you want Sonar enabled:
 
 ```yaml
     secrets:
